@@ -24,11 +24,16 @@ export interface DbMeta {
   seedOutdated: boolean;
 }
 
-/** Ein gespeichertes Scratch-Book (SQL-Datei). */
+/** Sprache eines Scratch-Books. */
+export type ScratchbookLanguage = 'sql' | 'python';
+
+/** Ein gespeichertes Scratch-Book (SQL- oder Python-Datei). */
 export interface ScratchbookRecord {
   id: string;
   name: string;
   content: string;
+  /** Fehlt bei Scratch-Books aus der Zeit vor Python; dann gilt `'sql'`. */
+  language?: ScratchbookLanguage;
   /** ISO-Zeitstempel. */
   createdAt: string;
   /** ISO-Zeitstempel. */

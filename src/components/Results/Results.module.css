@@ -91,6 +91,33 @@
   font-size: 14px;
 }
 
+/* ---------- Python-Konsole ---------- */
+
+.console {
+  flex: none;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-bg);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.console [data-stream='err'] {
+  color: var(--color-error);
+}
+
+.dbSaved {
+  flex: none;
+  margin: 0;
+  font-size: 15px;
+  color: var(--color-muted);
+}
+
 /* ---------- Resultattabelle ---------- */
 
 .tableScroll {

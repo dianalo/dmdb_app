@@ -3,7 +3,7 @@
  */
 import { openDmdb } from './idb';
 import { newId, nowIso } from './ids';
-import type { ScratchbookRecord } from './types';
+import type { ScratchbookLanguage, ScratchbookRecord } from './types';
 
 /** Felder, die von aussen geändert werden dürfen. */
 export type ScratchbookPatch = Partial<Pick<ScratchbookRecord, 'name' | 'content'>>;
@@ -20,12 +20,17 @@ export async function getScratchbook(id: string): Promise<ScratchbookRecord | un
   return db.get('scratchbooks', id);
 }
 
-export async function createScratchbook(name: string, content = ''): Promise<ScratchbookRecord> {
+export async function createScratchbook(
+  name: string,
+  content = '',
+  language: ScratchbookLanguage = 'sql',
+): Promise<ScratchbookRecord> {
   const timestamp = nowIso();
   const record: ScratchbookRecord = {
     id: newId(),
     name,
     content,
+    language,
     createdAt: timestamp,
     updatedAt: timestamp,
   };

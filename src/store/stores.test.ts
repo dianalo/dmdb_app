@@ -1,16 +1,24 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadTestSqlJs } from '@/db/testUtils';
 import {
   createUserDatabase,
   getDatabaseMeta,
   getSettings,
+  openDmdb,
   resetConnectionForTests,
   setSetting,
 } from '@/persistence';
 import { resetDmdbForTests } from '@/persistence/testSupport';
 import { hydrateApp } from '@/app/bootstrap';
 import { resetDbStoreForTests, useDbStore } from './dbStore';
-import { setSqlJsLoader } from './engine';
+import { getSqlJs, setSqlJsLoader } from './engine';
+import type { PythonRunner, RunHandlers, RunResult } from '@/python/runner';
+import {
+  MAX_OUTPUT_CHARS,
+  appendOutput,
+  setPythonRunnerForTests,
+  usePythonStore,
+} from './pythonStore';
 import { useResultStore } from './resultStore';
 import {
   nextScratchbookName,
@@ -36,6 +44,36 @@ function restart(): void {
   useResultStore.setState({ byTab: {} });
   setSqlJsLoader(loadTestSqlJs);
   resetConnectionForTests();
+}
+
+/** Wendet `sql` auf eine Kopie der Datenbankdatei an, wie es ein Python-Programm täte. */
+async function changedBytes(bytes: Uint8Array, sql: string): Promise<Uint8Array> {
+  const SQL = await getSqlJs();
+  const db = new SQL.Database(bytes);
+  db.run(sql);
+  const out = db.export();
+  db.close();
+  return out;
+}
+
+/** Runner ohne Pyodide: `script` spielt das Programm. */
+function fakeRunner(
+  script: (db: Uint8Array, handlers: RunHandlers) => Promise<RunResult>,
+): PythonRunner & { stopped: boolean } {
+  let stop: (() => void) | null = null;
+  return {
+    stopped: false,
+    run(_code, db, handlers) {
+      return new Promise<RunResult>((resolve) => {
+        stop = () => resolve({ kind: 'stopped' });
+        void script(db, handlers).then(resolve);
+      });
+    },
+    stop() {
+      this.stopped = true;
+      stop?.();
+    },
+  };
 }
 
 async function countRows(sql: string): Promise<unknown> {
@@ -338,6 +376,38 @@ describe('stores', () => {
       expect(useScratchbookStore.getState().contents[first.id]).toBe('SELECT 1;');
     });
 
+    it('Python-Scratch-Books: eigene Standardnamen, Sprache übersteht einen Neustart', async () => {
+      await hydrateApp();
+      expect(nextScratchbookName(['Python-Book 1'], 'python')).toBe('Python-Book 2');
+      const py = await useScratchbookStore.getState().create(undefined, 'print(1)', 'python');
+      const fromFile = await useScratchbookStore
+        .getState()
+        .createFromFile('auswertung.PY', 'print(2)');
+      const sql = await useScratchbookStore.getState().create();
+      expect(py.name).toBe('Python-Book 1');
+      expect(fromFile.language).toBe('python');
+
+      restart();
+      await hydrateApp();
+      const languages = Object.fromEntries(
+        useScratchbookStore.getState().list.map((item) => [item.id, item.language]),
+      );
+      expect(languages).toEqual({ [py.id]: 'python', [fromFile.id]: 'python', [sql.id]: 'sql' });
+    });
+
+    it('Scratch-Books ohne Sprache (vor Python angelegt) gelten als SQL', async () => {
+      const db = await openDmdb();
+      await db.put('scratchbooks', {
+        id: 'alt',
+        name: 'Alt',
+        content: 'SELECT 1;',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      });
+      await useScratchbookStore.getState().load();
+      expect(useScratchbookStore.getState().list[0]?.language).toBe('sql');
+    });
+
     it('benennt um und löscht (inklusive Tab)', async () => {
       await hydrateApp();
       const sb = await useScratchbookStore.getState().create();
@@ -347,6 +417,107 @@ describe('stores', () => {
       await useScratchbookStore.getState().remove(sb.id);
       expect(useScratchbookStore.getState().list).toEqual([]);
       expect(useUiStore.getState().tabs.map((t) => t.id)).toEqual([SQL_TAB_ID]);
+    });
+  });
+
+  describe('Python', () => {
+    it('replaceActive speichert die veränderte Datenbank, auch über einen Neustart', async () => {
+      await useDbStore.getState().init();
+      const snapshot = await useDbStore.getState().snapshotActive();
+      const bytes = await changedBytes(snapshot.bytes, 'CREATE TABLE notiz (id INTEGER);');
+
+      const result = await useDbStore.getState().replaceActive(snapshot, bytes);
+      expect(result).toEqual({ status: 'saved', persist: { saved: true } });
+      expect(useDbStore.getState().tables).toContain('notiz');
+      expect((await getDatabaseMeta(BUILTIN))?.modified).toBe(true);
+
+      restart();
+      await useDbStore.getState().init();
+      expect(useDbStore.getState().tables).toContain('notiz');
+    });
+
+    it('replaceActive verwirft, wenn die Datenbank inzwischen verändert wurde', async () => {
+      await useDbStore.getState().init();
+      const snapshot = await useDbStore.getState().snapshotActive();
+      const bytes = await changedBytes(snapshot.bytes, 'DELETE FROM bewertung;');
+      await useDbStore.getState().execute('DELETE FROM song_genre;');
+
+      const result = await useDbStore.getState().replaceActive(snapshot, bytes);
+      expect(result).toEqual({ status: 'conflict' });
+      expect(await countRows('SELECT COUNT(*) FROM song_genre;')).toBe(0);
+      expect(await countRows('SELECT COUNT(*) FROM bewertung;')).not.toBe(0);
+    });
+
+    it('ein reines SELECT dazwischen ist kein Konflikt', async () => {
+      await useDbStore.getState().init();
+      const snapshot = await useDbStore.getState().snapshotActive();
+      const bytes = await changedBytes(snapshot.bytes, 'DELETE FROM bewertung;');
+      await countRows('SELECT COUNT(*) FROM song;');
+
+      const result = await useDbStore.getState().replaceActive(snapshot, bytes);
+      expect(result.status).toBe('saved');
+      expect(await countRows('SELECT COUNT(*) FROM bewertung;')).toBe(0);
+    });
+
+    it('replaceActive lehnt unbrauchbare Bytes ab und behält die Datenbank', async () => {
+      await useDbStore.getState().init();
+      const snapshot = await useDbStore.getState().snapshotActive();
+      const result = await useDbStore
+        .getState()
+        .replaceActive(snapshot, new TextEncoder().encode('kein SQLite'));
+      expect(result).toEqual({ status: 'invalid' });
+      expect(await countRows('SELECT COUNT(*) FROM song;')).toBe(300);
+    });
+
+    it('pythonStore sammelt die Ausgabe und schreibt Änderungen zurück', async () => {
+      await useDbStore.getState().init();
+      setPythonRunnerForTests(
+        fakeRunner(async (db, handlers) => {
+          handlers.onPhase('loading');
+          handlers.onPhase('running');
+          handlers.onOutput('out', 'a\n');
+          handlers.onOutput('out', 'b\n');
+          handlers.onOutput('err', 'Warnung\n');
+          return { kind: 'done', db: await changedBytes(db, 'DELETE FROM bewertung;') };
+        }),
+      );
+
+      await usePythonStore.getState().run('tab', 'print(1)');
+      const tab = usePythonStore.getState().byTab.tab;
+      expect(tab?.output).toEqual([
+        { stream: 'out', text: 'a\nb\n' },
+        { stream: 'err', text: 'Warnung\n' },
+      ]);
+      expect(tab?.phase).toBe('idle');
+      expect(tab?.outcome).toBe('finished');
+      expect(tab?.db).toBe('saved');
+      expect(usePythonStore.getState().runningTabId).toBeNull();
+      expect(await countRows('SELECT COUNT(*) FROM bewertung;')).toBe(0);
+    });
+
+    it('pythonStore: Stopp bricht ab, ein zweiter Lauf wartet nicht', async () => {
+      await useDbStore.getState().init();
+      const runner = fakeRunner(() => new Promise<RunResult>(() => undefined));
+      setPythonRunnerForTests(runner);
+
+      const first = usePythonStore.getState().run('a', 'while True: pass');
+      await vi.waitFor(() => expect(usePythonStore.getState().runningTabId).toBe('a'));
+      await usePythonStore.getState().run('b', 'print(1)'); // ignoriert, a läuft noch
+      expect(usePythonStore.getState().byTab.b).toBeUndefined();
+
+      usePythonStore.getState().stop();
+      await first;
+      expect(runner.stopped).toBe(true);
+      expect(usePythonStore.getState().byTab.a?.outcome).toBe('stopped');
+      expect(usePythonStore.getState().runningTabId).toBeNull();
+    });
+
+    it('appendOutput schneidet zu lange Ausgabe ab', () => {
+      const empty = { phase: 'running' as const, output: [], outputChars: 0, truncated: false };
+      const full = appendOutput(empty, 'out', 'x'.repeat(MAX_OUTPUT_CHARS + 10));
+      expect(full.outputChars).toBe(MAX_OUTPUT_CHARS);
+      expect(full.truncated).toBe(true);
+      expect(appendOutput({ ...empty, ...full }, 'out', 'mehr')).toEqual({ ...empty, ...full });
     });
   });
 });

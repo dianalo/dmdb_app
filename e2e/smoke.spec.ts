@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
   activePanel,
+  clickRun,
   selectAllInEditor,
   firstSummary,
   openApp,
@@ -157,6 +158,7 @@ test('Podcast-Datenbank aus dem Skript herunterladen und importieren', async ({ 
 test('Scratch-Book bleibt nach Reload erhalten', async ({ page }) => {
   await showSidebar(page);
   await page.getByRole('button', { name: 'Neues Scratch-Book erstellen' }).click();
+  await page.getByRole('menuitem', { name: 'SQL-Scratch-Book' }).click();
   await expect(page.getByRole('tab', { name: 'Scratch-Book 1' })).toHaveAttribute(
     'aria-selected',
     'true',
@@ -175,6 +177,56 @@ test('Scratch-Book bleibt nach Reload erhalten', async ({ page }) => {
   await expect(page.locator('#sidepanel').getByText('Scratch-Book 1', { exact: true })).toHaveCount(
     1,
   );
+});
+
+// Lädt Pyodide vom CDN, braucht also Internet.
+test('Python-Scratch-Book: Vorlage, Zurückschreiben, Fehler und Stopp', async ({ page }) => {
+  test.setTimeout(180_000);
+  await showSidebar(page);
+  await page.getByRole('button', { name: 'Neues Scratch-Book erstellen' }).click();
+  await page.getByRole('menuitem', { name: 'Python-Scratch-Book' }).click();
+  const pythonTab = page.getByRole('tab', { name: 'Python-Book 1' });
+  await expect(pythonTab).toHaveAttribute('aria-selected', 'true');
+  const output = activePanel(page).getByRole('region', { name: 'Ausgabe' });
+
+  // Die Vorlage gibt die Liste der Tupel aus.
+  await clickRun(page);
+  await expect(output.locator('pre')).toContainText(/^\[\(/, { timeout: 120_000 });
+  await expect(output).toContainText('Programm beendet');
+
+  // Schreibende Programme ändern die Datenbank der SQL-Tabs.
+  await setEditorText(
+    page,
+    [
+      'import sqlite3',
+      'v = sqlite3.connect("datenbank.sqlite")',
+      'v.execute("DELETE FROM bewertung")',
+      'v.commit()',
+      'print(v.execute("SELECT COUNT(*) FROM bewertung").fetchone())',
+    ].join('\n'),
+  );
+  await clickRun(page);
+  await expect(output).toContainText('Änderungen an der Datenbank gespeichert.');
+  await page.getByRole('tab', { name: 'SQL', exact: true }).click();
+  await runSql(page, 'SELECT COUNT(*) FROM bewertung;');
+  await expect(activePanel(page).locator('article tbody td').first()).toHaveText('0');
+
+  // Fehler zeigen die Zeile.
+  await pythonTab.click();
+  await setEditorText(page, 'x = 1\nprint(y)');
+  await clickRun(page);
+  await expect(output.getByRole('alert')).toContainText('NameError in Zeile 2');
+
+  // Eine Endlosschleife lässt sich abbrechen, danach läuft Python wieder.
+  await setEditorText(page, 'while True: pass');
+  await clickRun(page);
+  await activePanel(page)
+    .getByRole('button', { name: 'Laufendes Python-Programm abbrechen' })
+    .click();
+  await expect(output).toContainText('Programm abgebrochen');
+  await setEditorText(page, 'print("wieder da")');
+  await clickRun(page);
+  await expect(output.locator('pre')).toHaveText('wieder da', { timeout: 60_000 });
 });
 
 test.describe('Tablet', () => {

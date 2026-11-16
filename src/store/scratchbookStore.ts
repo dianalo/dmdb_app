@@ -15,13 +15,16 @@ import {
   listScratchbooks,
   renameScratchbook,
   saveScratchbookContent,
+  type ScratchbookLanguage,
   type ScratchbookRecord,
 } from '@/persistence';
 import { nameFromFilename, uniqueName } from './names';
 import { scratchbookTabId, useUiStore } from './uiStore';
 
-/** Listeneintrag ohne Inhalt. */
-export type ScratchbookSummary = Pick<ScratchbookRecord, 'id' | 'name' | 'updatedAt'>;
+/** Listeneintrag ohne Inhalt; `language` ist immer gesetzt (alte Einträge: `'sql'`). */
+export type ScratchbookSummary = Pick<ScratchbookRecord, 'id' | 'name' | 'updatedAt'> & {
+  language: ScratchbookLanguage;
+};
 
 export interface ScratchbookState {
   list: ScratchbookSummary[];
@@ -31,11 +34,15 @@ export interface ScratchbookState {
   load(): Promise<void>;
   /** Lädt den Inhalt (falls nötig) und öffnet bzw. aktiviert den Tab. */
   open(id: string): Promise<void>;
-  /** Legt ein Scratch-Book an und öffnet es; ohne Name «Scratch-Book N». */
-  create(name?: string, content?: string): Promise<ScratchbookRecord>;
-  /** Legt ein Scratch-Book aus einer geöffneten Datei an (Name ohne Endung, eindeutig). */
+  /** Legt ein Scratch-Book an und öffnet es; ohne Name «Scratch-Book N» bzw. «Python-Book N». */
+  create(
+    name?: string,
+    content?: string,
+    language?: ScratchbookLanguage,
+  ): Promise<ScratchbookRecord>;
+  /** Legt ein Scratch-Book aus einer geöffneten Datei an (Name ohne Endung, eindeutig; `.py` ergibt Python). */
   createFromFile(filename: string, content: string): Promise<ScratchbookRecord>;
-  /** Lädt ein Scratch-Book als `.sql`-Datei herunter (nur im Browser). */
+  /** Lädt ein Scratch-Book als `.sql`- bzw. `.py`-Datei herunter (nur im Browser). */
   download(id: string): Promise<void>;
   /** Lädt den Inhalt eines Scratch-Books in den Cache, ohne den Tab zu öffnen. */
   ensureLoaded(id: string): Promise<void>;
@@ -46,19 +53,29 @@ export interface ScratchbookState {
   remove(id: string): Promise<void>;
 }
 
-/** Nächster freier Standardname «Scratch-Book N». */
-export function nextScratchbookName(existing: string[]): string {
+/** Nächster freier Standardname «Scratch-Book N» bzw. «Python-Book N». */
+export function nextScratchbookName(
+  existing: string[],
+  language: ScratchbookLanguage = 'sql',
+): string {
   const taken = new Set(existing);
+  const nameFor =
+    language === 'python' ? de.sidebar.defaultPythonName : de.sidebar.defaultScratchbookName;
   for (let n = 1; ; n += 1) {
-    const candidate = de.sidebar.defaultScratchbookName(n);
+    const candidate = nameFor(n);
     if (!taken.has(candidate)) return candidate;
   }
 }
+
+/** Dateiendung beim Herunterladen. */
+export const scratchbookExtension = (language: ScratchbookLanguage): string =>
+  language === 'python' ? '.py' : '.sql';
 
 const summarize = (record: ScratchbookRecord): ScratchbookSummary => ({
   id: record.id,
   name: record.name,
   updatedAt: record.updatedAt,
+  language: record.language ?? 'sql',
 });
 
 /** Gelöschte Scratch-Books dürfen ein verspätetes Speichern nicht wieder anlegen. */
@@ -96,9 +113,14 @@ export const useScratchbookStore = create<ScratchbookState>()((set, get) => ({
     useUiStore.getState().openScratchbook(id, entry.name);
   },
 
-  async create(name, content = '') {
-    const finalName = name?.trim() || nextScratchbookName(get().list.map((item) => item.name));
-    const record = await createScratchbook(finalName, content);
+  async create(name, content = '', language = 'sql') {
+    const finalName =
+      name?.trim() ||
+      nextScratchbookName(
+        get().list.map((item) => item.name),
+        language,
+      );
+    const record = await createScratchbook(finalName, content, language);
     set((state) => ({
       list: [summarize(record), ...state.list],
       contents: { ...state.contents, [record.id]: record.content },
@@ -109,8 +131,9 @@ export const useScratchbookStore = create<ScratchbookState>()((set, get) => ({
 
   createFromFile(filename, content) {
     const existing = get().list.map((item) => item.name);
-    const base = nameFromFilename(filename, nextScratchbookName(existing));
-    return get().create(uniqueName(base, existing), content);
+    const language: ScratchbookLanguage = /\.py$/i.test(filename) ? 'python' : 'sql';
+    const base = nameFromFilename(filename, nextScratchbookName(existing, language));
+    return get().create(uniqueName(base, existing), content, language);
   },
 
   async download(id) {
@@ -118,7 +141,7 @@ export const useScratchbookStore = create<ScratchbookState>()((set, get) => ({
     const entry = get().list.find((item) => item.id === id);
     if (!entry) return;
     const content = get().contents[id] ?? (await getScratchbook(id))?.content ?? '';
-    downloadText(`${entry.name}.sql`, content);
+    downloadText(`${entry.name}${scratchbookExtension(entry.language)}`, content);
   },
 
   updateContent(id, content) {

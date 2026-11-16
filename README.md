@@ -10,6 +10,23 @@ verlassen.
 
 Der vollständige Plan steht in [docs/PLAN.md](docs/PLAN.md).
 
+## Python-Scratch-Books
+
+Neben SQL-Scratch-Books gibt es Python-Scratch-Books («Neu» → «Python-Scratch-Book»). Sie zeigen,
+wie SQL in einem gewöhnlichen Programm verwendet wird: Das Programm öffnet die oben ausgewählte
+Datenbank mit dem Standardmodul `sqlite3` als Datei `datenbank.sqlite`, erhält Resultate mit
+`fetchall()` als Liste von Tupeln und verarbeitet sie weiter. Die Vorlage enthält ein Beispiel.
+
+- Python läuft mit [Pyodide](https://pyodide.org) in einem Web Worker. Pyodide wird beim ersten
+  Lauf vom CDN jsDelivr geladen (fest gewählte Version in `src/python/worker.ts`, rund 5 MB,
+  danach im Browser-Cache). Dafür braucht es Internet; die übrige App läuft ohne.
+- Jeder Lauf arbeitet auf einer Kopie der aktiven Datenbank. Hat das Programm Änderungen mit
+  `commit()` gespeichert, ersetzt die Kopie danach die aktive Datenbank (wie ein DML-Statement
+  im SQL-Tab). Wurde die Datenbank während des Laufs anderweitig verändert, wird verworfen.
+- Fremdschlüssel werden wie in den SQL-Tabs geprüft (`PRAGMA foreign_keys = ON` bei jedem
+  `sqlite3.connect`, siehe `src/python/driver.py`).
+- «Stopp» beendet den Worker, damit auch Endlosschleifen abbrechen. `input()` geht nicht.
+
 ## Voraussetzungen
 
 - Node.js ≥ 22 (entwickelt mit Node 25, npm 11)
@@ -94,10 +111,11 @@ src/
   db/            SQLite-Engine: sql.js laden, Statements ausführen, Schema lesen, Fehler übersetzen
   persistence/   IndexedDB: Datenbanken, Scratch-Books, Einstellungen, Seed-Versionsabgleich
   seeds/         Seed-Registry und generiertes musik_streaming.sql
-  store/         zustand-Stores (dbStore, resultStore, scratchbookStore, uiStore)
+  python/        Python-Worker (Pyodide), Runner, Vorlage für neue Python-Scratch-Books
+  store/         zustand-Stores (dbStore, resultStore, pythonStore, scratchbookStore, uiStore)
   components/    Toolbar, Editor, Resultate, Seitenleiste, Tabellenansicht, Tabs, Dialoge
   editor/        CodeMirror-Setup und Smart-Punctuation-Filter fürs iPad
-  files/         Download und Öffnen von .sql- und .sqlite-Dateien
+  files/         Download und Öffnen von .sql-, .py- und .sqlite-Dateien
   hooks/         useMediaQuery, useBreakpoint
   i18n/de.ts     alle UI-Texte an einem Ort
   styles/        tokens.css (Design-Tokens), global.css

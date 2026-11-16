@@ -57,9 +57,14 @@ export const de = {
     noScratchbooks: 'Noch keine Scratch-Books.',
     newScratchbook: 'Neu',
     newScratchbookLabel: 'Neues Scratch-Book erstellen',
+    newSqlScratchbook: 'SQL-Scratch-Book',
+    newPythonScratchbook: 'Python-Scratch-Book',
     defaultScratchbookName: (n: number) => `Scratch-Book ${n}`,
+    defaultPythonName: (n: number) => `Python-Book ${n}`,
     openScratchbook: 'Öffnen…',
-    openScratchbookLabel: 'Scratch-Book aus einer .sql-Datei öffnen',
+    openScratchbookLabel: 'Scratch-Book aus einer .sql- oder .py-Datei öffnen',
+    sqlScratchbook: 'SQL',
+    pythonScratchbook: 'Python',
     itemActions: (name: string) => `Aktionen für «${name}»`,
   },
   tabs: {
@@ -73,6 +78,9 @@ export const de = {
     running: 'Läuft…',
     runShortcut: 'Ctrl/Cmd + Enter',
     editorLabel: (title: string) => `SQL-Editor «${title}»`,
+    pythonEditorLabel: (title: string) => `Python-Editor «${title}»`,
+    stop: 'Stopp',
+    stopLabel: 'Laufendes Python-Programm abbrechen',
   },
   splitPane: {
     handleLabel: 'Grösse von Editor und Ausgabe ändern',
@@ -111,6 +119,24 @@ export const de = {
     errorBefore: 'Die Anweisungen davor wurden ausgeführt.',
     errorShow: 'Stelle im Editor markieren',
     persistFailed: 'Die Änderungen konnten nicht gespeichert werden.',
+  },
+  python: {
+    empty: 'Schreibe ein Python-Programm und tippe auf «Ausführen».',
+    loading: 'Python wird geladen… Beim ersten Mal dauert das einige Sekunden.',
+    noOutput: 'Das Programm hat nichts ausgegeben.',
+    finished: 'Programm beendet',
+    stopped: 'Programm abgebrochen',
+    dbSaved: 'Änderungen an der Datenbank gespeichert.',
+    conflict:
+      'Die Datenbank wurde während des Laufs anderweitig verändert. Die Änderungen des Python-Programms wurden verworfen.',
+    invalidDb:
+      'Das Python-Programm hat die Datenbankdatei unbrauchbar gemacht. Die Änderungen wurden verworfen.',
+    errorTitle: (type: string, line: number | null) =>
+      line === null ? type : `${type} in Zeile ${line}`,
+    traceback: 'Vollständige Fehlermeldung von Python',
+    loadFailed: 'Python konnte nicht geladen werden.',
+    loadFailedHint: 'Prüfe die Internetverbindung und versuche es noch einmal.',
+    truncated: 'Die Ausgabe ist zu lang und wurde gekürzt.',
   },
   tableView: {
     rowCount: zeilen,
@@ -181,7 +207,7 @@ export const de = {
   },
   scratchbooks: {
     rename: 'Umbenennen',
-    download: 'Herunterladen (.sql)',
+    download: (extension: string) => `Herunterladen (${extension})`,
     delete: 'Löschen',
     renameTitle: 'Scratch-Book umbenennen',
     deleteTitle: 'Scratch-Book löschen',

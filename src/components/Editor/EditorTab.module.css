@@ -29,7 +29,8 @@
   }
 }
 
-.runButton {
+.runButton,
+.stopButton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -56,6 +57,17 @@
 @media (hover: hover) {
   .runButton:not(:disabled):hover {
     background: color-mix(in srgb, var(--color-accent) 85%, #000000);
+  }
+}
+
+/* Abbrechen ist kein Fehler: dunkles Grau statt Rot (Rot heisst «Fehler»). */
+.stopButton {
+  background: var(--color-title);
+}
+
+@media (hover: hover) {
+  .stopButton:hover {
+    background: #000000;
   }
 }
 

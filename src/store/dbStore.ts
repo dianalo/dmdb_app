@@ -42,6 +42,21 @@ export interface PersistResult {
   error?: TranslatedError;
 }
 
+/** Stand der aktiven Datenbank zu Beginn eines Python-Laufs. */
+export interface DbSnapshot {
+  dbId: string;
+  /** Wert von `generation` beim Snapshot. */
+  generation: number;
+  bytes: Uint8Array;
+}
+
+/**
+ * Ergebnis von `replaceActive`: `conflict`, wenn sich die Datenbank seit dem Snapshot
+ * verändert hat, `invalid`, wenn die neuen Bytes keine lesbare SQLite-Datei sind.
+ */
+export type ReplaceResult =
+  { status: 'saved'; persist: PersistResult } | { status: 'conflict' } | { status: 'invalid' };
+
 export interface DbState {
   status: DbStatus;
   /** Meldung für den Fehlerbildschirm, wenn `status === 'error'`. */
@@ -57,6 +72,13 @@ export interface DbState {
   switchDatabase(id: string): Promise<void>;
   /** Führt ein Script aus, speichert bei Bedarf und aktualisiert nach DDL das Schema. */
   execute(sql: string, offset?: number): Promise<RunOutcome & { persist: PersistResult }>;
+  /** Die aktive Datenbank als Bytes, z. B. als Kopie für ein Python-Programm. */
+  snapshotActive(): Promise<DbSnapshot>;
+  /**
+   * Ersetzt die aktive Datenbank durch `bytes` und speichert sie, aber nur, wenn sie
+   * seit `snapshot` unverändert ist (gleiche Datenbank, kein Lauf, kein Zurücksetzen).
+   */
+  replaceActive(snapshot: DbSnapshot, bytes: Uint8Array): Promise<ReplaceResult>;
   /** Setzt die aktive Beispieldatenbank auf den aktuellen Seed zurück. */
   resetBuiltin(): Promise<void>;
   /** Neue eigene Datenbank aus einem DDL-Script; wirft `SqlError`, dann wird nichts gespeichert. */
@@ -89,6 +111,12 @@ function exclusive<T>(fn: () => Promise<T>): Promise<T> {
 
 let initPromise: Promise<void> | null = null;
 
+/**
+ * Zählt jede Änderung am Inhalt der Engine (anderer Datenbank, schreibender Lauf,
+ * Zurücksetzen). Ein Python-Lauf schreibt nur zurück, wenn der Zähler gleich blieb.
+ */
+let generation = 0;
+
 export const useDbStore = create<DbState>()((set, get) => {
   /** Tabellen und Spalten neu aus der Engine lesen (ohne Queue, nur intern). */
   async function loadSchema(): Promise<void> {
@@ -105,6 +133,7 @@ export const useDbStore = create<DbState>()((set, get) => {
     const previous = get().activeDbId;
     let errorContext: ErrorContext;
     try {
+      generation += 1;
       await engine.open(bytes);
       errorContext = await engine.errorContext(); // scheitert bei kaputten Bytes
     } catch (error) {
@@ -130,6 +159,7 @@ export const useDbStore = create<DbState>()((set, get) => {
 
   async function persist(dirty: boolean): Promise<PersistResult> {
     const id = get().activeDbId;
+    if (dirty) generation += 1;
     if (!dirty || id === null) return { saved: false };
     try {
       const engine = await getEngine();
@@ -214,8 +244,37 @@ export const useDbStore = create<DbState>()((set, get) => {
         // `activate` würde bei gleicher ID nicht neu laden, darum direkt öffnen.
         const bytes = await loadDatabaseBytes(meta.id);
         if (!bytes) throw new Error(de.errors.dbNotFound);
+        generation += 1;
         await (await getEngine()).open(bytes);
         await loadSchema();
+      });
+    },
+
+    snapshotActive() {
+      return exclusive(async () => {
+        const dbId = get().activeDbId;
+        if (dbId === null) throw new Error(de.errors.dbNotFound);
+        const bytes = await (await getEngine()).snapshot();
+        return { dbId, generation, bytes };
+      });
+    },
+
+    replaceActive(snapshot, bytes) {
+      return exclusive(async (): Promise<ReplaceResult> => {
+        if (snapshot.dbId !== get().activeDbId || snapshot.generation !== generation) {
+          return { status: 'conflict' };
+        }
+        const engine = await getEngine();
+        try {
+          await engine.open(bytes);
+          await engine.errorContext(); // scheitert bei kaputten Bytes
+        } catch {
+          await engine.open(snapshot.bytes);
+          return { status: 'invalid' };
+        }
+        const persistResult = await persist(true);
+        await loadSchema();
+        return { status: 'saved', persist: persistResult };
       });
     },
 

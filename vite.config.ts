@@ -11,6 +11,8 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  // Der Python-Worker wird als Modul gestartet (`src/python/runner.ts`).
+  worker: { format: 'es' },
   build: {
     target: 'baseline-widely-available',
     rolldownOptions: {

@@ -75,7 +75,7 @@ export function NewDatabaseDialog({
           onRun: () => submitRef.current(),
           onChange: () => setSqlError(null),
         },
-        {},
+        { kind: 'sql', schema: {} },
         de.dialogs.newDb.editorLabel,
       ),
     });

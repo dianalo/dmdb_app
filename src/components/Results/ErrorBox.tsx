@@ -23,10 +23,12 @@ export function ErrorBox({ error, afterOthers, onShow }: ErrorBoxProps) {
       {error.hint && <p className={styles.errorText}>{error.hint}</p>}
       {error.suggestion && <p className={styles.errorSuggestion}>{error.suggestion}</p>}
       {afterOthers && <p className={styles.errorText}>{de.results.errorBefore}</p>}
-      <details className={styles.errorDetails} onClick={(event) => event.stopPropagation()}>
-        <summary>{de.results.errorOriginal}</summary>
-        <code>{error.original}</code>
-      </details>
+      {error.original && (
+        <details className={styles.errorDetails} onClick={(event) => event.stopPropagation()}>
+          <summary>{de.results.errorOriginal}</summary>
+          <code>{error.original}</code>
+        </details>
+      )}
       {onShow && (
         <button
           type="button"

@@ -2,6 +2,7 @@ import {
   mdiDotsHorizontal,
   mdiFileDocumentOutline,
   mdiFolderOpenOutline,
+  mdiLanguagePython,
   mdiPlus,
   mdiTableLarge,
 } from '@mdi/js';
@@ -13,13 +14,18 @@ import { Menu } from '@/components/Menu/Menu';
 import { Icon } from '@/components/Shell/Icon';
 import { pickFile, readFileText } from '@/files/openFile';
 import { de } from '@/i18n/de';
+import { PYTHON_TEMPLATE } from '@/python/template';
 import { useDbStore } from '@/store/dbStore';
 import { isNameTaken } from '@/store/names';
-import { useScratchbookStore, type ScratchbookSummary } from '@/store/scratchbookStore';
+import {
+  scratchbookExtension,
+  useScratchbookStore,
+  type ScratchbookSummary,
+} from '@/store/scratchbookStore';
 import { scratchbookTabId, tableTabId, useUiStore } from '@/store/uiStore';
 import styles from './SidePanel.module.css';
 
-const SQL_ACCEPT = '.sql,.txt,text/plain';
+const SCRATCHBOOK_ACCEPT = '.sql,.py,.txt,text/plain,text/x-python';
 
 type OpenDialog =
   | { kind: 'rename'; item: ScratchbookSummary }
@@ -38,7 +44,7 @@ export function SidePanel({ onNavigate }: { onNavigate?: () => void }) {
   const closeDialog = () => setDialog(null);
 
   const openFromFile = async () => {
-    const file = await pickFile(SQL_ACCEPT);
+    const file = await pickFile(SCRATCHBOOK_ACCEPT);
     if (!file) return;
     try {
       const content = await readFileText(file);
@@ -89,17 +95,28 @@ export function SidePanel({ onNavigate }: { onNavigate?: () => void }) {
             {de.sidebar.scratchbooks}
           </h2>
           <div className={styles.headingActions}>
-            <button
-              type="button"
-              className={styles.newButton}
-              aria-label={de.sidebar.newScratchbookLabel}
-              onClick={() => {
-                void createScratchbook().then(() => onNavigate?.());
-              }}
+            <Menu
+              label={de.sidebar.newScratchbookLabel}
+              buttonClassName={styles.newButton}
+              items={[
+                {
+                  id: 'sql',
+                  label: de.sidebar.newSqlScratchbook,
+                  onSelect: () => void createScratchbook().then(() => onNavigate?.()),
+                },
+                {
+                  id: 'python',
+                  label: de.sidebar.newPythonScratchbook,
+                  onSelect: () =>
+                    void createScratchbook(undefined, PYTHON_TEMPLATE, 'python').then(() =>
+                      onNavigate?.(),
+                    ),
+                },
+              ]}
             >
               <Icon path={mdiPlus} size={18} />
               <span>{de.sidebar.newScratchbook}</span>
-            </button>
+            </Menu>
             <button
               type="button"
               className={styles.newButton}
@@ -127,7 +144,10 @@ export function SidePanel({ onNavigate }: { onNavigate?: () => void }) {
                       void openScratchbook(item.id).then(() => onNavigate?.());
                     }}
                   >
-                    <Icon path={mdiFileDocumentOutline} size={18} />
+                    <Icon
+                      path={item.language === 'python' ? mdiLanguagePython : mdiFileDocumentOutline}
+                      size={18}
+                    />
                     <span className={styles.itemText}>{item.name}</span>
                   </button>
                   <Menu
@@ -142,7 +162,7 @@ export function SidePanel({ onNavigate }: { onNavigate?: () => void }) {
                       },
                       {
                         id: 'download',
-                        label: de.scratchbooks.download,
+                        label: de.scratchbooks.download(scratchbookExtension(item.language)),
                         onSelect: () =>
                           void useScratchbookStore
                             .getState()

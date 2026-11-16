@@ -1,5 +1,5 @@
 /**
- * CodeMirror-Konfiguration für die SQL-Editoren.
+ * CodeMirror-Konfiguration für die SQL- und Python-Editoren.
  *
  * Farben kommen als CSS-Variablen aus `tokens.css`, damit ein späteres dunkles
  * Theme nur einen Variablenblock braucht.
@@ -11,11 +11,13 @@ import {
   completionKeymap,
 } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { python } from '@codemirror/lang-python';
 import { SQLite, sql, type SQLNamespace } from '@codemirror/lang-sql';
 import {
   HighlightStyle,
   bracketMatching,
   indentOnInput,
+  indentUnit,
   syntaxHighlighting,
 } from '@codemirror/language';
 import {
@@ -54,7 +56,16 @@ export function sqlLanguage(schema: SQLNamespace): Extension {
   return sql({ dialect: SQLite, schema, upperCaseKeywords: true });
 }
 
-/** Farben der SQL-Syntax, auch für die schreibgeschützte DDL-Ansicht. */
+/** Sprache eines Editors; SQL mit dem Schema für Autocomplete. */
+export type EditorLanguage = { kind: 'sql'; schema: SQLNamespace } | { kind: 'python' };
+
+function languageExtension(language: EditorLanguage): Extension {
+  if (language.kind === 'sql') return sqlLanguage(language.schema);
+  // Einrücken mit 4 Leerzeichen, wie in WebTigerPython und PEP 8.
+  return [python(), indentUnit.of('    ')];
+}
+
+/** Farben der Syntax (SQL und Python), auch für die schreibgeschützte DDL-Ansicht. */
 export const highlightStyle = HighlightStyle.define([
   { tag: [t.keyword, t.operatorKeyword, t.modifier], color: 'var(--syntax-keyword)' },
   { tag: [t.string, t.special(t.string)], color: 'var(--syntax-string)' },
@@ -141,10 +152,16 @@ export function markRange(view: EditorView, from: number, to: number): void {
 
 /* ---------- Ausführen ---------- */
 
-/** Was ausgeführt wird: die Selektion, falls vorhanden, sonst der ganze Inhalt. */
-export function runTarget(state: EditorState): { sql: string; offset: number } {
+/**
+ * Was ausgeführt wird: bei SQL die Selektion, falls vorhanden, sonst der ganze Inhalt.
+ * Ein Python-Programm läuft immer ganz, ein Ausschnitt wäre selten lauffähig.
+ */
+export function runTarget(
+  state: EditorState,
+  kind: EditorLanguage['kind'] = 'sql',
+): { sql: string; offset: number } {
   const { from, to } = state.selection.main;
-  if (to > from) return { sql: state.sliceDoc(from, to), offset: from };
+  if (kind === 'sql' && to > from) return { sql: state.sliceDoc(from, to), offset: from };
   return { sql: state.doc.toString(), offset: 0 };
 }
 
@@ -153,18 +170,18 @@ export interface EditorCallbacks {
   onChange(doc: string): void;
 }
 
-/** Hält das Schema pro Editor, damit es beim Wechsel der Datenbank neu gesetzt werden kann. */
-export const schemaCompartment = new Compartment();
+/** Hält die Sprache pro Editor, damit das Schema beim Wechsel der Datenbank neu gesetzt werden kann. */
+export const languageCompartment = new Compartment();
 
 /** Setzt das Schema für Autocomplete neu (nach DDL oder Datenbankwechsel). */
 export function setSchema(view: EditorView, schema: SQLNamespace): void {
-  view.dispatch({ effects: schemaCompartment.reconfigure(sqlLanguage(schema)) });
+  view.dispatch({ effects: languageCompartment.reconfigure(sqlLanguage(schema)) });
 }
 
-/** Alle Extensions eines SQL-Editors. */
+/** Alle Extensions eines Editors. */
 export function editorExtensions(
   callbacks: EditorCallbacks,
-  schema: SQLNamespace,
+  language: EditorLanguage,
   label: string,
 ): Extension[] {
   return [
@@ -174,7 +191,7 @@ export function editorExtensions(
           key: 'Mod-Enter',
           preventDefault: true,
           run: (view) => {
-            const target = runTarget(view.state);
+            const target = runTarget(view.state, language.kind);
             callbacks.onRun(target.sql, target.offset);
             return true;
           },
@@ -199,7 +216,7 @@ export function editorExtensions(
       ...completionKeymap,
       indentWithTab,
     ]),
-    schemaCompartment.of(sqlLanguage(schema)),
+    languageCompartment.of(languageExtension(language)),
     syntaxHighlighting(highlightStyle),
     theme,
     errorMarkField,
@@ -220,12 +237,12 @@ export function editorExtensions(
 export function createEditorState(
   doc: string,
   callbacks: EditorCallbacks,
-  schema: SQLNamespace,
+  language: EditorLanguage,
   label: string,
 ): EditorState {
   return EditorState.create({
     doc,
     selection: EditorSelection.cursor(doc.length),
-    extensions: editorExtensions(callbacks, schema, label),
+    extensions: editorExtensions(callbacks, language, label),
   });
 }

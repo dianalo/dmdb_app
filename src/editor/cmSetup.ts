@@ -67,9 +67,9 @@ function languageExtension(language: EditorLanguage): Extension {
 
 /** Farben der Syntax (SQL und Python), auch für die schreibgeschützte DDL-Ansicht. */
 export const highlightStyle = HighlightStyle.define([
-  { tag: [t.keyword, t.operatorKeyword, t.modifier], color: 'var(--syntax-keyword)' },
+  { tag: [t.keyword, t.operatorKeyword, t.modifier, t.null], color: 'var(--syntax-keyword)' },
   { tag: [t.string, t.special(t.string)], color: 'var(--syntax-string)' },
-  { tag: [t.number, t.bool, t.null], color: 'var(--syntax-number)' },
+  { tag: [t.number, t.bool], color: 'var(--syntax-number)' },
   {
     tag: [t.lineComment, t.blockComment, t.comment],
     color: 'var(--syntax-comment)',
